@@ -1,12 +1,12 @@
 # 用开源工具链构建 BOOT.BIN
 
-本文介绍如何在 Linux 或 macOS 上只用开源工具构建本项目的 `BOOT.BIN`，全程不需要安装 Vivado 或 Vitis。按本文操作，你会依次得到 PL 比特流、两个 A9 程序和 FSBL，再把它们打包成可以直接写入 TF 卡的 `BOOT.BIN`。环境准备好之后，一次完整构建在 Linux 上约 2 分钟，在 macOS 上约 4 分钟。
+本文介绍如何在 Linux 或 macOS 上只用开源工具构建本项目的 `BOOT.BIN`，全程不需要安装 Vivado 或 Vitis。按本文操作，你会依次得到 PL 比特流、两个 A9 程序和 FSBL，再把它们打包成可以直接写入 TF 卡的 `BOOT.BIN`。工具链由 [Nix](https://nixos.org) 按仓库里的 `flake.lock` 锁定，Linux 和 macOS 用的是同一套版本。第一次构建要先从源码编译工具链，之后每次构建比特流约 2 分钟。
 
 ## 各步骤用到的工具
 
 | 步骤 | Vivado/Vitis 流程 | 开源流程 |
 |---|---|---|
-| PL 综合、布局布线、比特流 | Vivado | [openXC7](https://github.com/openXC7) 容器镜像：yosys、nextpnr-xilinx、prjxray |
+| PL 综合、布局布线、比特流 | Vivado | 由 Nix 锁定的 [openXC7](https://github.com/openXC7) 工具链（[toolchain-nix](https://github.com/openXC7/toolchain-nix)）：yosys、nextpnr（himbaechel Xilinx 后端）、prjxray |
 | PL 中的 Xilinx IP（AXI 互连、AXI DMA、FIFO、时钟、rgb2dvi） | Vivado IP 与 Digilent VHDL | `hw/oss/` 下的 Verilog 替代实现，寄存器与固件用到的部分兼容 |
 | BSP、驱动、FSBL | Vitis 根据 `top.xsa` 生成 | `sw/bsp/` 中随仓库附带的 [embeddedsw](https://github.com/Xilinx/embeddedsw) 源码与手写配置 |
 | A9 编译器 | Vitis 自带的 arm-none-eabi-gcc | 系统包管理器安装的 arm-none-eabi-gcc 与 newlib |
@@ -24,19 +24,27 @@ Linux 和 macOS 上的构建命令完全相同，只是需要安装的软件不�
 
 | 软件 | 用途 | Arch Linux | Debian/Ubuntu |
 |---|---|---|---|
-| Docker | 运行 openXC7 镜像 | `docker` | `docker.io` |
+| Nix（2.18 以上，启用 flakes） | 提供 openXC7 工具链 | `nix` | 用 [官方安装脚本](https://nixos.org/download/) |
 | arm-none-eabi-gcc 与 newlib | 编译 A9 程序和 FSBL | `arm-none-eabi-gcc arm-none-eabi-newlib` | `gcc-arm-none-eabi libnewlib-arm-none-eabi` |
 | git、make、g++、OpenSSL 开发头文件 | 编译 bootgen（首次需联网从 GitHub 克隆源码） | `git make gcc openssl` | `git make g++ libssl-dev` |
 | Python 3 | 打包前检查 ELF | `python` | `python3` |
 | qemu-system-arm、mtools（可选） | 不接开发板检查启动过程 | `qemu-system-arm mtools` | `qemu-system-arm mtools` |
 
-本节在 arm-none-eabi-gcc 16.2、Docker 29.8 上验证过。你的用户需要有权限运行 `docker`。
+本节在 Arch Linux、arm-none-eabi-gcc 16.2、Nix 2.35 上验证过。
 
-然后拉取 openXC7 镜像：
+用 pacman 安装 Nix 后，启动守护进程：
 
 ```bash
-docker pull regymm/openxc7:latest
+sudo systemctl enable --now nix-daemon
 ```
+
+然后在你的用户配置中启用 flakes：
+
+```bash
+mkdir -p ~/.config/nix && echo "experimental-features = nix-command flakes" >> ~/.config/nix/nix.conf
+```
+
+运行 `nix store info`，输出中有 `Store URL: daemon` 就说明可以使用了。
 
 ### macOS
 
@@ -45,7 +53,7 @@ docker pull regymm/openxc7:latest
 | 软件 | 用途 | 安装方式 |
 |---|---|---|
 | Xcode 命令行工具 | 编译 bootgen（clang、git、make），打包前检查 ELF（Python 3） | `xcode-select --install` |
-| Apple container 与 Rosetta | 运行 openXC7 镜像 | 从 [container 发布页](https://github.com/apple/container/releases)安装后运行 `container system start`；Rosetta 用 `softwareupdate --install-rosetta --agree-to-license` 安装 |
+| Nix | 提供 openXC7 工具链 | 用 [Determinate Systems 安装器](https://determinate.systems/nix-installer/)安装，默认已启用 flakes。Homebrew 中没有 Nix |
 | Homebrew 的 OpenSSL | 编译 bootgen | `brew install openssl@3` |
 | [Arm GNU Toolchain](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads)（含 newlib） | 编译 A9 程序和 FSBL | `brew install --cask gcc-arm-embedded` |
 
@@ -58,20 +66,15 @@ arm-none-eabi-gcc -mcpu=cortex-a9 -mfpu=vfpv3 -mfloat-abi=hard -print-file-name=
 
 第一条应输出 `thumb/v7-a+fp/hard`，而不是 `.`；第二条应输出 `libc.a` 的完整路径，而不是只有 `libc.a` 这个文件名。
 
-本节在 macOS 27.0、Apple container 1.4.1、Arm GNU Toolchain 15.3.Rel1 上验证过，系统自带的 GNU Make 3.81 和 Python 3.9 即可使用。
+系统自带的 GNU Make 3.81 和 Python 3 即可使用。Nix 在 Apple 芯片上原生运行工具链，不需要 Rosetta。
 
-然后拉取 x86-64 版的 openXC7 镜像：
+`scripts/build_bootgen.sh` 会自动识别 macOS：它使用 Homebrew 安装的 OpenSSL，并补上 macOS 缺少的 `malloc.h`，bootgen 的源码不用改。
 
-```bash
-container image pull --platform linux/amd64 regymm/openxc7:latest
-```
+本节在 macOS 27.0.1（Apple 芯片）、Determinate Nix 3.23.2 上验证过构建。与 Linux 相比有三点不同：
 
-不要换用 `regymm/openxc7-arm` 镜像。它的 nextpnr-xilinx 版本较旧，遇到 `oss.xdc` 中的 `DRIVE` 属性会崩溃，也不支持 HDMI 输出所需的 OSERDESE2 主从级联。
-
-构建脚本会自动识别 macOS：
-
-- `hw/oss/build.sh` 改用 Apple 的 [container](https://github.com/apple/container) 运行 openXC7 镜像。这个镜像只有 x86-64 版本，脚本通过 Rosetta 运行它，并给容器分配 8 GB 内存（container 默认只给 1 GB，生成器件数据库和布局布线都不够用）。
-- `scripts/build_bootgen.sh` 使用 Homebrew 安装的 OpenSSL，并补上 macOS 缺少的 `malloc.h`，bootgen 的源码不用改。
+- 工具链用 clang 编译。clang 不自带 OpenMP，`flake.nix` 为 nextpnr 补上了 OpenMP 库。第一次编译工具链的时间比 Linux 长。
+- nixpkgs 的 Python 在 macOS 上一创建 ctypes 回调就会崩溃。`hw/oss/build.sh` 因此让 `fasm2frames` 改用 fasm 自带的纯 Python 解析器，结果相同，这一步多花约 13 秒。之后每次构建比特流约 90 秒。
+- 编译器不同，macOS 和 Linux 上构建出的比特流布局不同，时序数值也不同。同一台机器上的构建结果逐字节可复现。两边构建的比特流都已上板验证过。
 
 ## 构建
 
@@ -105,17 +108,15 @@ container image pull --platform linux/amd64 regymm/openxc7:latest
    hw/oss/build.sh
    ```
 
-   第一次运行时，脚本会先从 prjxray 数据库生成约 130 MB 的器件数据库 `build/oss/chipdb-xc7z020clg400-2.bin`，首次构建在 Linux 上共约 2 分钟，之后每次约 75 秒；在 Apple M5 上首次约 4 分钟，之后每次约 100 秒。成功时输出两个时钟的时序结果和比特流文件：
+   脚本发现自己不在 Nix 环境中，会通过 `nix develop` 进入仓库的开发环境再重新执行。第一次运行时，Nix 会从源码编译工具链，并只为本项目用的 xc7z020 生成器件数据库，结果缓存在 `/nix/store` 中，以后直接复用。之后每次构建约 2 分钟。成功时输出两个时钟的时序结果和比特流文件：
 
    ```text
-   Info: Max frequency for clock 'aclk': 111.31 MHz (PASS at 100.00 MHz)
-   Info: Max frequency for clock 'pclk': 97.98 MHz (PASS at 74.25 MHz)
+   Info: Max frequency for clock 'aclk': 126.44 MHz (PASS at 100.00 MHz)
+   Info: Max frequency for clock 'pclk': 131.41 MHz (PASS at 74.25 MHz)
    -rw-r--r-- 1 user user 4045665 ... <仓库路径>/build/oss/top.bit
    ```
 
-   频率数值随代码和布局种子变化，两行都显示 `PASS` 即可。同一份源码在 Linux 和 macOS 上得到的时序结果相同。
-
-   其中的 `fasm` 包提示（关于 antlr 解析器）只影响速度，可以忽略。
+   频率数值随代码和布局种子变化，两行都显示 `PASS` 即可。
 
 4. 打包 `BOOT.BIN`：
 
@@ -172,17 +173,15 @@ SEED=2 hw/oss/build.sh
 
 把存储器按 8 位一组拆成多个数组，参考 `hw/oss/axis_fifo.v` 的写法。
 
-### `MMCM feedback fix-up did not apply`
+### `MMCM has no internal feedback path`
 
-`hw/oss/build.sh` 要把 MMCM 的反馈改为内部反馈通路，但在 FASM 中没有找到对应的连线。nextpnr 默认不生成 MMCM 反馈，不做这一步 MMCM 就无法锁定，HDMI 没有像素时钟。
+FASM 中没有 MMCM 的内部反馈回路（CLKFBOUT→CLKFBOUT2IN→CLKFBIN）。没有这条回路，MMCM 就无法锁定，HDMI 没有像素时钟。早期的工具链曾经出现过这个问题，当前锁定的工具链会正确生成这条回路。
 
-这个错误通常出现在更换了 MMCM 的用法或位置之后。检查 `build/oss/top.fasm` 中 `MMCM_CLKFBIN` 所在的行，按实际的连线名称调整脚本中的替换规则。
+这个错误通常出现在更换了 MMCM 的用法，或升级了工具链之后。检查 `build/oss/top.fasm` 中 `MMCM_CLKFBIN` 所在的行，看反馈接到了哪里。
 
-### `FasmInconsistentBits`
+### 第一次构建时下载超时
 
-fasm2frames 发现两个配置项要求同一位取不同的值。`hw/oss/build.sh` 已经处理了 MMCM 未用输入 CLKIN2 引起的这种冲突，原因见脚本中的注释。
-
-改动时钟结构后如果出现新的冲突，报错信息会列出冲突的两行 FASM，据此找到对应的原语连线。
+Nix 的源码下载由系统服务 `nix-daemon` 完成，它不读取你终端里的 `http_proxy` 等代理变量。如果你需要通过代理访问 GitHub，可以打开代理软件的 TUN（全局）模式，或者给 `nix-daemon` 服务单独设置代理环境变量。
 
 ### `Set BITSTREAM=path/to/top.bit`
 
@@ -194,7 +193,24 @@ fasm2frames 发现两个配置项要求同一位取不同的值。`hw/oss/build.
 - nextpnr 不分析跨时钟域路径和 IO 时序。跨时钟域的部分沿用 Vivado 设计中已有的同步器。
 - `sw/bsp/ps7_init/` 是 Vivado 按 `hw/build.tcl` 中 PS 配置生成的初始化代码。修改 DDR、MIO 或时钟配置后，需要用 Vivado 重新生成这两个文件。
 - 开源流程构建的比特流与 Vivado 构建的布局不同，时序余量也不同，两份 `BOOT.BIN` 不会逐字节相同。
-- nextpnr 的时序报告对块 RAM 输入路径偏乐观：它报告画布显存的写入路径满足 100 MHz，但在板上会丢失写入。`hw/rtl/video_canvas.v` 因此在显存写入口前加了一级寄存器。修改 RTL 后，除了看时序报告，还要在板上做一次写入回读测试。
+- 时序报告不能代替上板验证：早期的工具链曾报告画布显存写入路径满足 100 MHz，但在板上会丢失写入，`hw/rtl/video_canvas.v` 因此在显存写入口前加了一级寄存器。修改 RTL 或升级工具链后，除了看时序报告，还要在板上做一次写入回读测试。
+
+## 更新工具链
+
+工具链的版本记录在 `flake.nix`（toolchain-nix 的提交号）和 `flake.lock` 中，不会随上游自动变化。要升级时：
+
+1. 把 `flake.nix` 中 `toolchain-nix.url` 末尾的提交号改成新的提交，然后更新锁文件：
+
+   ```bash
+   nix flake lock
+   ```
+
+2. 重新构建比特流和 `BOOT.BIN`，确认时序和各项检查都通过。
+3. 工具链变了，比特流也会变，所以要上板确认画面、测向和灯环，并做一次显存写入回读测试。
+
+要回到旧版本，把 `flake.nix` 和 `flake.lock` 恢复成原来的内容即可。
+
+升级 Nix 本身不影响工具链版本。
 
 ## 下一步
 
