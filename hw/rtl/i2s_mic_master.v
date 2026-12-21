@@ -11,7 +11,8 @@ module i2s_mic_master #(
 );
     reg [15:0] divider;
     reg [5:0] bit_index;
-    (* IOB = "TRUE" *) reg [3:0] sd_meta;
+    // Keep both synchronizer stages in fabric so placement can minimize metastability risk.
+    (* ASYNC_REG = "TRUE" *) reg [3:0] sd_meta;
     (* ASYNC_REG = "TRUE" *) reg [3:0] sd_sync;
     reg [23:0] shift [0:3];
     reg [23:0] channels [0:6];

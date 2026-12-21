@@ -18,6 +18,10 @@ module video_canvas #(
     reg request,mode_hold;
     (* ASYNC_REG="TRUE" *) reg ack_meta,ack_sync;
     (* ASYNC_REG="TRUE" *) reg req_meta,req_sync;
+    // Mode and request launch together. Give the bundled mode two stages
+    // plus a full pixel clock of settling before consuming the toggle.
+    (* ASYNC_REG="TRUE" *) reg mode_meta,mode_sync;
+    reg req_ready;
     (* ASYNC_REG="TRUE" *) reg [2:0] health_meta,health_sync;
     reg ack,front,frame_valid,expired_status;
     reg [7:0] age;
@@ -109,14 +113,15 @@ module video_canvas #(
     end
     always @(posedge pclk)begin
         if(!presetn)begin
-            req_meta<=0;req_sync<=0;ack<=0;front<=0;bars<=1;frame_valid<=0;age<=0;frames<=0;frames_gray<=0;expired_status<=1;
+            req_meta<=0;req_sync<=0;req_ready<=0;mode_meta<=1;mode_sync<=1;ack<=0;front<=0;bars<=1;frame_valid<=0;age<=0;frames<=0;frames_gray<=0;expired_status<=1;
         end else begin
-            req_meta<=request;req_sync<=req_meta;
+            req_meta<=request;req_sync<=req_meta;req_ready<=req_sync;
+            mode_meta<=mode_hold;mode_sync<=mode_meta;
             expired_status<=pixel_expired;
             if(frame_boundary)begin
                 frames<=frames+1;frames_gray<=((frames+1)>>1)^(frames+1);
-                if(req_sync!=ack)begin
-                    front<=req_sync;bars<=mode_hold;ack<=req_sync;frame_valid<=1;age<=0;
+                if(req_ready!=ack)begin
+                    front<=req_ready;bars<=mode_sync;ack<=req_ready;frame_valid<=1;age<=0;
                 end else if(age<WATCHDOG_FRAMES)age<=age+1'b1;
             end
         end

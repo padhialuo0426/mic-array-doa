@@ -27,12 +27,17 @@ module hdmi_display(
     output wire [2:0] hdmi_data_p,hdmi_data_n,
     input wire hdmi_hpd,output wire hdmi_out_en
 );
-    (* ASYNC_REG="TRUE" *) reg [2:0] reset_pipe;
-    wire arst=!aresetn||!locked;
-    always @(posedge pclk or posedge arst)begin
-        if(arst)reset_pipe<=0;else reset_pipe<={reset_pipe[1:0],1'b1};
-    end
-    wire presetn=reset_pipe[2];
+    // Synchronize release independently. Neither asynchronous clear pin
+    // is driven from a LUT combining the AXI reset and the MMCM lock.
+    (* ASYNC_REG="TRUE" *) reg [2:0] bus_reset_pipe = 3'b000;
+    (* ASYNC_REG="TRUE" *) reg [2:0] lock_reset_pipe = 3'b000;
+    always @(posedge pclk or negedge aresetn)
+        if (!aresetn) bus_reset_pipe<=0;
+        else bus_reset_pipe<={bus_reset_pipe[1:0],1'b1};
+    always @(posedge pclk or negedge locked)
+        if (!locked) lock_reset_pipe<=0;
+        else lock_reset_pipe<={lock_reset_pipe[1:0],1'b1};
+    wire presetn=bus_reset_pipe[2] && lock_reset_pipe[2];
     wire [14:0] addr;wire [31:0] pixels;wire bars,visible,boundary;
     wire [23:0] rgb;wire hs,vs,de;
     assign hdmi_out_en=1'b1; // TPS2051B active-high enable; output supplies sink +5 V.
